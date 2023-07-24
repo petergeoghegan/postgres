@@ -1,0 +1,5 @@
+# Results, logs and scratch clusters all go outside the source tree; see
+# microbench_paths.py.  Bytecode is the one thing Python can still leave here,
+# in a module imported without sys.dont_write_bytecode set.
+__pycache__/
+*.pyc
