@@ -764,9 +764,11 @@ amgetbatch (IndexScanDesc scan,
    all matches at once.  The older <function>amgettuple</function> interface
    (described below) is also used for incremental index scans, but it
    returns one matching entry per call, not a batch.
-   By returning all matching index entries from a single index page together,
-   the table AM gains visibility into which table blocks will be needed in
-   the near future.
+   Batching enables the table access method to optimize table block access
+   patterns and perform I/O prefetching: by returning matching index entries
+   in batches (typically all matches from a single index page), the table AM
+   can read ahead through the index, identify which table blocks will be
+   needed, and prefetch them.
   </para>
 
   <para>
@@ -975,7 +977,9 @@ amunguardbatch (IndexScanDesc scan,
     the bucket cannot be split or compacted during the scan).
     It must release them in <function>amendscan</function> at the latest
     (and typically in <function>amrescan</function> too), and must keep
-    their number fixed and small.
+    their number fixed and small, because they count against the buffer pin
+    limit that the backend shares with the table AM's read stream for index
+    scan prefetching.
    </para>
   </note>
 
@@ -1104,7 +1108,8 @@ amgettuple (IndexScanDesc scan,
    matching entry per call, and the index AM maintains the scan position
    itself rather than leaving that to the caller.  Such scans are necessarily
    <quote>synchronous</quote>, in the sense described in
-   <xref linkend="index-locking"/>.
+   <xref linkend="index-locking"/>, so they cannot benefit from I/O
+   prefetching.
   </para>
 
   <para>
@@ -1674,7 +1679,8 @@ amtranslatecmptype (CompareType cmptype, Oid opfamily, Oid opcintype);
    item that it last returned.  An
    <function>amgetbatch</function> index scan can be asynchronous: the table
    access method can read batches of items from many index pages before it
-   visits their heap tuples.  This is only possible with an MVCC
+   visits their heap tuples, which allows it to prefetch heap blocks well
+   ahead of the current scan position.  This is only possible with an MVCC
    snapshot.  A scan that uses a non-MVCC-compliant snapshot would have to
    hold the interlock on every index page that it reads ahead, which is
    impractical.  The core system determines whether an
@@ -1783,6 +1789,26 @@ amtranslatecmptype (CompareType cmptype, Oid opfamily, Oid opcintype);
    </para>
 
    <para>
+    The <structfield>prefetchPos</structfield> field tracks the position
+    used for I/O prefetching.  It is managed within a read stream callback,
+    allowing the table AM to prefetch table blocks pointed to by items that
+    are well ahead of the current scan position.  Initially
+    <structfield>prefetchPos</structfield> starts at
+    <structfield>scanPos</structfield>, but as the read stream ramps up it
+    can get far ahead &mdash; spanning multiple index pages if necessary to
+    maintain an optimal I/O prefetch distance for table block reads.  A new
+    batch is then requested from <function>amgetbatch</function> when
+    <structfield>prefetchPos</structfield> needs it, which can be long
+    before <structfield>scanPos</structfield> reaches it.  The batches that
+    <structfield>prefetchPos</structfield> has moved through stay in the
+    ring buffer until <structfield>scanPos</structfield> is done with them.
+    The ring buffer has a fixed number of slots, so when it is full
+    <structfield>prefetchPos</structfield> cannot move on to another batch
+    until <structfield>scanPos</structfield> has finished with its own
+    batch.
+   </para>
+
+   <para>
     A scan can also return to an earlier position.  The executor can
     reverse the direction of a scan, and can mark a position and later
     restore it (when the index AM sets
@@ -1852,6 +1878,16 @@ amtranslatecmptype (CompareType cmptype, Oid opfamily, Oid opcintype);
     table AM can only unguard a batch when it has finished with all of the
     batch's items.  Releasing a batch also unguards it when it is still
     guarded, so the table AM needs no separate step for this.
+   </para>
+
+   <para>
+    A buffer pin that serves as the interlock counts against the same
+    per-backend pin limit as the pins that a read stream holds on table
+    blocks.  A table AM that prefetches should not let guarded batches
+    accumulate.  The heap AM only prefetches when the scan uses an
+    MVCC-compliant snapshot.  Once prefetching begins during an index-only
+    scan, the heap AM reads the visibility map status of every item in each
+    new batch up front, so that it can unguard the batch right away.
    </para>
   </sect2>
 
