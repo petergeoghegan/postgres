@@ -65,7 +65,6 @@ gisthandler(PG_FUNCTION_ARGS)
 		.amoptsprocnum = GIST_OPTIONS_PROC,
 		.amcanorder = false,
 		.amcanorderbyop = true,
-		.amcanguardorderbyop = false,
 		.amcanhash = false,
 		.amconsistentequality = false,
 		.amconsistentordering = false,
@@ -104,11 +103,10 @@ gisthandler(PG_FUNCTION_ARGS)
 		.amadjustmembers = gistadjustmembers,
 		.ambeginscan = gistbeginscan,
 		.amrescan = gistrescan,
-		.amgetbatch = gistgetbatch,
-		.amunguardbatch = gistunguardbatch,
-		.amkillitemsbatch = gistkillitemsbatch,
-		.amgettransform = gistgettransform,
-		.amgettuple = NULL,
+		.amgetbatch = NULL,
+		.amunguardbatch = NULL,
+		.amkillitemsbatch = NULL,
+		.amgettuple = gistgettuple,
 		.amgetbitmap = gistgetbitmap,
 		.amendscan = gistendscan,
 		.amposreset = NULL,
@@ -596,7 +594,7 @@ gistplacetopage(Relation rel, Size freespace, GISTSTATE *giststate,
 
 				recptr = gistXLogUpdate(buffer,
 										deloffs, ndeloffs, itup, ntup,
-										leftchildbuf, false);
+										leftchildbuf);
 			}
 			else
 				recptr = XLogGetFakeLSN(rel);
